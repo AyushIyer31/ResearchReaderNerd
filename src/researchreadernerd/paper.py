@@ -48,6 +48,11 @@ def load_paper(source: str) -> Paper:
     """Load a paper from a local PDF path, an arXiv ID, or an arXiv URL."""
     path = Path(source).expanduser()
     if path.is_file():
+        # Check the size before reading: a 2 GB file should not be pulled into
+        # memory only to be rejected afterwards.
+        size = path.stat().st_size
+        if size > MAX_PDF_BYTES:
+            raise PaperError(f"{source} is larger than {MAX_PDF_BYTES // (1024 * 1024)} MB.")
         return Paper(name=path.stem, pdf=_check_pdf(path.read_bytes(), source), source=str(path))
 
     arxiv_id = parse_arxiv_id(source)
@@ -81,7 +86,13 @@ def _download(url: str) -> bytes:
             for chunk in response.iter_bytes():
                 data += chunk
                 if len(data) > MAX_PDF_BYTES:
-                    break
+                    # Never hand back a truncated download: it starts with %PDF,
+                    # so the size check below would pass and the analysis would
+                    # run on a partial file.
+                    raise PaperError(
+                        f"{url} is larger than {MAX_PDF_BYTES // (1024 * 1024)} MB; "
+                        "it was not downloaded in full."
+                    )
             return bytes(data)
     except httpx2.HTTPError as e:
         raise PaperError(f"Could not download {url}: {e}") from e
