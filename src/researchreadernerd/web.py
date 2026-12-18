@@ -286,7 +286,15 @@ def create_app(
         """Store a PDF sent as the raw request body. Returns an id to start a run with."""
         if int(request.headers.get("content-length") or 0) > MAX_PDF_BYTES:
             raise HTTPException(413, f"The PDF is larger than {MAX_PDF_BYTES // (1024 * 1024)} MB.")
-        data = await request.body()
+        # content-length is the client's claim, and a chunked request may not send
+        # one at all. Read the stream and stop at the cap so a large body cannot
+        # be buffered in full before it is rejected.
+        data = bytearray()
+        async for chunk in request.stream():
+            data.extend(chunk)
+            if len(data) > MAX_PDF_BYTES:
+                raise HTTPException(413, f"The PDF is larger than {MAX_PDF_BYTES // (1024 * 1024)} MB.")
+        data = bytes(data)
         try:
             paper = paper_from_bytes(data, filename)
         except PaperError as e:
