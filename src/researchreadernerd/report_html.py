@@ -205,23 +205,39 @@ def _sub(title: str, body: str, *, meta: str = "", open: bool = False) -> str:
     )
 
 
-def _results_table(b: Benchmark) -> str:
-    """One row per (method, source location), one column per metric."""
-    e = escape
+def _result_rows(b: Benchmark) -> tuple[list[str], list[dict]]:
+    """Pivot results to one row per (method, source location), one column per metric.
+
+    A table can report the same method and metric more than once (two splits, say):
+    such a value starts another row instead of overwriting the one already there, so
+    no reported number is dropped. Rows also keep their own proposed-method flag.
+    """
     metrics: list[str] = []
-    rows: dict[tuple[str, str], dict] = {}
+    rows: list[dict] = []
     for r in b.results:
         if r.metric not in metrics:
             metrics.append(r.metric)
-        row = rows.setdefault((r.method, r.location), {"proposed": r.is_proposed_method, "values": {}})
+        row = next((x for x in rows
+                    if x["method"] == r.method and x["location"] == r.location
+                    and x["proposed"] == r.is_proposed_method and r.metric not in x["values"]), None)
+        if row is None:
+            row = {"method": r.method, "location": r.location,
+                   "proposed": r.is_proposed_method, "values": {}}
+            rows.append(row)
         row["values"][r.metric] = r.value
+    return metrics, rows
+
+
+def _results_table(b: Benchmark) -> str:
+    e = escape
+    metrics, rows = _result_rows(b)
 
     head = "".join(f"<th>{e(m)}</th>" for m in metrics)
     body = []
-    for (method, location), row in rows.items():
+    for row in rows:
         cells = "".join(f'<td class="num">{e(row["values"].get(m, "–"))}</td>' for m in metrics)
         cls = ' class="proposed"' if row["proposed"] else ""
-        body.append(f"<tr{cls}><td>{e(method)}</td>{cells}<td class=\"where\">{e(location)}</td></tr>")
+        body.append(f"<tr{cls}><td>{e(row['method'])}</td>{cells}<td class=\"where\">{e(row['location'])}</td></tr>")
     return (
         f'<div class="scroll"><table><thead><tr><th>Method</th>{head}<th>Where</th></tr></thead>'
         f"<tbody>{''.join(body)}</tbody></table></div>"
@@ -250,7 +266,7 @@ def _benchmarks_html(benchmarks: list[Benchmark], proposed_method: str) -> str:
             details.append(("Comparison notes", b.notes))
         dl = "".join(f"<dt>{e(k)}</dt><dd>{e(v)}</dd>" for k, v in details)
         table = _results_table(b) if b.results else "<p>No numbers reported on this benchmark.</p>"
-        methods = len({(r.method, r.location) for r in b.results})
+        methods = len(_result_rows(b)[1])
         out.append(_sub(e(b.name), f"<dl>{dl}</dl>{table}", meta=f"{e(b.task)} · {_count(methods, 'row')}", open=False))
     return _section("Benchmarks", "".join(out), qid="R2", meta=_count(len(benchmarks), "benchmark"))
 
