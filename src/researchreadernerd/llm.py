@@ -239,7 +239,8 @@ def _ask_claude(client: anthropic.Anthropic, *, model: str, effort: str, system:
 
 
 class SpendCapError(AnalysisError):
-    """A launch call refused before it was sent: its worst-case cost would take the stage past its cap."""
+    """A launch call refused before it was sent: its worst-case cost would take the stage past its cap, or the
+    spend ledger it would be counted against is malformed and its spend cannot be counted safely."""
 
 
 def _lock(path: str):
@@ -259,7 +260,10 @@ def _lock(path: str):
 def ledger_spend(path: str) -> float:
     """Spend in a launch ledger: every response that arrived, at its price, plus every reservation that no response has
     settled, at its worst case (a call in flight, or one whose response was lost, counts in full). A response line
-    without a price (a model missing from the table) is charged at the dearest price in the table."""
+    without a price (a model missing from the table) is charged at the dearest price in the table. A malformed row —
+    not an object, a reservation with no id or no usable amount, an amount that is not a finite non-negative number,
+    an unpriced response with no usable token counts — raises SpendCapError: spend that cannot be counted is never
+    read as zero (or less, which would loosen the cap), so a capped call against such a ledger is refused."""
     from .pricing import PRICES
     rows = []
     if os.path.exists(path):
@@ -268,14 +272,43 @@ def ledger_spend(path: str) -> float:
                 rows.append(json.loads(x))
             except json.JSONDecodeError:
                 continue  # a line still being written
-    settled = {r.get("settles") for r in rows if r.get("settles")}
+
+    def malformed(detail: str) -> SpendCapError:
+        return SpendCapError(f"Spend ledger {path} is malformed ({detail}); spend cannot be counted safely, "
+                             "so no capped call is sent.")
+
+    def amount(value, what: str) -> float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+            raise malformed(f"{what} is not a finite non-negative number: {value!r}")
+        return float(value)
+
+    def tokens(value, what: str) -> int:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise malformed(f"an unpriced response has no usable {what}: {value!r}")
+        return value
+
+    settled = set()
+    for r in rows:
+        if not isinstance(r, dict):
+            raise malformed(f"a row is not an object: {r!r}")
+        if r.get("settles") is not None and not isinstance(r["settles"], str):
+            raise malformed(f"settles is not a reservation id: {r['settles']!r}")
+        if r.get("settles"):
+            settled.add(r["settles"])
     dear_in = max(c["small"][0] for c in PRICES.values()); dear_out = max(c["small"][1] for c in PRICES.values())
     total = 0.0
     for r in rows:
         if r.get("kind") == "reserve":
-            total += 0.0 if r["id"] in settled else r["usd"]
+            if not isinstance(r.get("id"), str) or not r["id"]:
+                raise malformed(f"a reservation has no id: {r!r}")
+            total += 0.0 if r["id"] in settled else amount(r.get("usd"), "a reservation amount")
+        elif r.get("usd") is not None:
+            total += amount(r["usd"], "a response amount")
         else:
-            total += r["usd"] if r.get("usd") is not None else (dear_in * r.get("input_tokens", 0) + dear_out * r.get("output_tokens", 0)) / 1e6
+            total += (dear_in * tokens(r.get("input_tokens"), "input_tokens")
+                      + dear_out * tokens(r.get("output_tokens"), "output_tokens")) / 1e6
+    if not math.isfinite(total):
+        raise malformed("the counted spend is not finite")
     return total
 
 

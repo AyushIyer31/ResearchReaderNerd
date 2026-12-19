@@ -145,6 +145,59 @@ def test_no_reservation_outside_the_launch(monkeypatch):
     assert llm._reserve(None, model="claude-haiku-5-5", system="s", content=[], schema=Schema, max_tokens=100) is None
 
 
+# A malformed ledger row must fail closed with SpendCapError, never a raw KeyError/TypeError and never a
+# total read as zero or less (a negative or NaN amount would quietly loosen the cap).
+
+@pytest.mark.parametrize("row", [
+    '{"kind": "reserve", "id": "a"}',                                        # reserve with no amount
+    '{"kind": "reserve", "id": "a", "usd": null}',
+    '{"kind": "reserve", "id": "a", "usd": "0.10"}',                         # amount as a string
+    '{"kind": "reserve", "id": "a", "usd": -1}',                             # negative: would loosen the cap
+    '{"kind": "reserve", "id": "a", "usd": true}',
+    '{"kind": "reserve", "id": "a", "usd": NaN}',                            # NaN comparisons never trip the cap
+    '{"kind": "reserve", "id": "a", "usd": Infinity}',
+    '{"kind": "reserve", "usd": 0.10}',                                      # reserve with no id to settle
+    '{"usd": -0.50, "input_tokens": 10, "output_tokens": 10}',               # priced response, negative amount
+    '{"usd": "0.10", "input_tokens": 10, "output_tokens": 10}',
+    '{"usd": null}',                                                         # unpriced response, no token counts to price
+    '{"usd": null, "input_tokens": "10", "output_tokens": 10}',
+    '{"usd": null, "input_tokens": 10, "output_tokens": -1}',
+    '{"usd": 0.10, "settles": ["a"]}',                                       # settles is not a reservation id
+    '[1, 2]',                                                                # row is not an object
+    '"reserve"',
+    '42',
+    'null',
+])
+def test_a_malformed_ledger_row_fails_closed(tmp_path, row):
+    ledger = tmp_path / "spend.jsonl"
+    ledger.write_text(row + "\n")
+    with pytest.raises(llm.SpendCapError, match="malformed"):
+        llm.ledger_spend(str(ledger))
+
+
+def test_a_malformed_ledger_refuses_the_capped_call_and_writes_nothing(tmp_path, monkeypatch):
+    ledger = tmp_path / "spend.jsonl"
+    ledger.write_text('{"kind": "reserve", "id": "a"}\n')
+    monkeypatch.setenv("RRN_SPEND_LEDGER", str(ledger))
+    monkeypatch.setenv("RRN_SPEND_CAP_USD", "5")
+    with pytest.raises(llm.SpendCapError, match="malformed"):
+        llm._reserve(FakeClaude(500), model="claude-haiku-5-5", system="s", content=[{"type": "text", "text": "t"}],
+                     schema=Schema, max_tokens=100)
+    assert ledger.read_text() == '{"kind": "reserve", "id": "a"}\n', "no reservation was added"
+
+
+def test_a_well_formed_ledger_is_counted_as_before(tmp_path):
+    ledger = tmp_path / "spend.jsonl"
+    ledger.write_text("\n".join([
+        '{"kind": "reserve", "id": "a", "usd": 0.50}',                       # settled below: counts at the response price
+        '{"kind": "reserve", "id": "b", "usd": 0.25}',                       # unsettled: counts at its worst case
+        '{"usd": 0.10, "settles": "a", "input_tokens": 10, "output_tokens": 10}',
+        '{"usd": null, "input_tokens": 1000000, "output_tokens": 0}',        # unpriced model: dearest input card, $4/M
+        '{"kind": "reserve", "id": "c", "usd": 0.0',                         # a line still being written: skipped
+    ]) + "\n")
+    assert llm.ledger_spend(str(ledger)) == pytest.approx(0.25 + 0.10 + 4.0)
+
+
 # ---------- Stage A: ranking prompts kept apart, provenance recorded ----------
 
 @pytest.fixture
