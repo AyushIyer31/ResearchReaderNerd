@@ -11,6 +11,7 @@ OpenAlex ids only. Set S2_API_KEY for Semantic Scholar's keyed rate (1 request a
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 import re
@@ -65,12 +66,12 @@ PREPAID_FIELDS = ("prepaid_balance_usd", "prepaid_remaining_usd")  # the documen
 def prepaid_usd(rate_limit: dict) -> float:
     """The prepaid credit an OpenAlex rate-limit response reports: the larger of prepaid_balance_usd (the documented
     field) and prepaid_remaining_usd, where present. Raises ValueError when neither is present or a present value is not
-    a non-negative number, so that every caller can fail closed rather than read a missing balance as zero."""
+    a finite non-negative number, so that every caller can fail closed rather than read a missing balance as zero."""
     values = []
     for k in PREPAID_FIELDS:
         if k in rate_limit:
             v = rate_limit[k]
-            if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v < 0:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0:
                 raise ValueError(f"OpenAlex {k} is malformed ({v!r})")
             values.append(float(v))
     if not values:
@@ -98,7 +99,8 @@ def _free_guard(path: str, params: dict) -> None:
                 r = httpx2.get(f"{API}/rate-limit", params={"api_key": os.environ.get("OPENALEX_API_KEY", "")}, timeout=20).json()["rate_limit"]
                 prepaid = prepaid_usd(r)
                 remaining = r["daily_remaining_usd"]
-                if isinstance(remaining, bool) or not isinstance(remaining, (int, float)):
+                if isinstance(remaining, bool) or not isinstance(remaining, (int, float)) \
+                        or not math.isfinite(remaining) or remaining < 0:
                     raise ValueError(f"daily_remaining_usd is malformed ({remaining!r})")
             except Exception as e:  # noqa: BLE001  fail closed: unreadable, missing or malformed means no request
                 raise FreeBudgetSpent(f"OpenAlex free budget could not be read ({type(e).__name__}: {e}); request not sent") from e
