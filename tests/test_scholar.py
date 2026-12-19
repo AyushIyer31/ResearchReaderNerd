@@ -169,3 +169,50 @@ def test_citing_works_parses_results(fake_http):
     assert [w.title for w in works] == ["Citer", "Citer2"]
     assert works[0].references == ("W2",)
     assert "cites:W7" in fake_http.calls[0]["params"]["filter"]
+
+
+# ---------- OpenAlex free-budget guard: a non-finite balance must fail closed ----------
+# JSON numbers can arrive as NaN/Infinity (Python's json parser accepts both literals).
+# A NaN daily_remaining_usd never trips the guard's "< price + margin" comparison, so a
+# priced request would be sent against a budget that could not be read.
+
+@pytest.fixture
+def free_only(monkeypatch):
+    monkeypatch.setenv("RRN_OPENALEX_FREE_ONLY", "1")
+    monkeypatch.setattr(scholar, "_FREE", {"read_at": 0.0, "remaining": None, "since": 0.0})
+
+
+def _rate_limit(fake_http, remaining, prepaid=0.0):
+    fake_http.responses = [
+        ("/rate-limit", (200, {"rate_limit": {"daily_remaining_usd": remaining,
+                                              "prepaid_balance_usd": prepaid}})),
+        ("/works", (200, {"results": []})),
+    ]
+
+
+@pytest.mark.parametrize("remaining", [float("nan"), float("inf"), float("-inf"), -1.0])
+def test_a_non_finite_or_negative_free_budget_refuses_the_priced_request(fake_http, free_only, remaining):
+    _rate_limit(fake_http, remaining)
+    with pytest.raises(ScholarError, match="could not be read"):
+        scholar._get("/works", {"filter": "cites:W1"})
+    assert [c["url"] for c in fake_http.calls] == ["https://api.openalex.org/rate-limit"], \
+        "the priced request itself was never sent"
+
+
+def test_a_non_finite_prepaid_balance_refuses_the_priced_request(fake_http, free_only):
+    _rate_limit(fake_http, 1.0, prepaid=float("inf"))
+    with pytest.raises(ScholarError, match="could not be read"):
+        scholar._get("/works", {"filter": "cites:W1"})
+    assert [c["url"] for c in fake_http.calls] == ["https://api.openalex.org/rate-limit"]
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_prepaid_usd_rejects_a_non_finite_balance(value):
+    with pytest.raises(ValueError, match="malformed"):
+        scholar.prepaid_usd({"prepaid_balance_usd": value})
+
+
+def test_a_well_formed_free_budget_still_lets_the_request_through(fake_http, free_only):
+    _rate_limit(fake_http, 0.5)
+    assert scholar._get("/works", {"filter": "cites:W1"}) == {"results": []}
+    assert scholar._FREE["since"] == pytest.approx(0.0001)
