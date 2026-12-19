@@ -13,7 +13,8 @@ class Storage(Protocol):
     def read_bytes(self, key: str) -> bytes | None: ...
     def write_bytes(self, key: str, data: bytes, content_type: str = "application/octet-stream") -> None: ...
     def list(self, prefix: str) -> list[tuple[str, float]]:
-        """Keys under `prefix`, with their last-modified time (seconds since the epoch)."""
+        """Keys under the folder `prefix` ("" for everything; the trailing slash is
+        optional), with their last-modified time (seconds since the epoch)."""
         ...
 
     def read_text(self, key: str) -> str | None:
@@ -48,7 +49,13 @@ class LocalStorage:
         if not base.is_dir():
             return []
         root = self.root.resolve()
-        return [(p.relative_to(root).as_posix(), p.stat().st_mtime) for p in base.rglob("*") if p.is_file()]
+        out = []
+        for p in base.rglob("*"):
+            # A symlink can point outside the folder; read_bytes would refuse
+            # that key, so do not list it either.
+            if p.is_file() and p.resolve().is_relative_to(root):
+                out.append((p.relative_to(root).as_posix(), p.stat().st_mtime))
+        return out
 
     read_text = Storage.read_text
     write_text = Storage.write_text
@@ -74,11 +81,18 @@ class S3Storage:
         self.client.put_object(Bucket=self.bucket, Key=self.prefix + key, Body=data, ContentType=content_type)
 
     def list(self, prefix: str) -> list[tuple[str, float]]:
+        # `prefix` is a folder, as in LocalStorage: without the trailing slash
+        # S3's string-prefix match would also return siblings ("uploads2/..."
+        # for "uploads"), and folder-marker objects ("uploads/") are not files.
+        folder = prefix.strip("/")
+        folder = folder + "/" if folder else ""
         out = []
         paginator = self.client.get_paginator("list_objects_v2")
-        for page in paginator.paginate(Bucket=self.bucket, Prefix=self.prefix + prefix):
+        for page in paginator.paginate(Bucket=self.bucket, Prefix=self.prefix + folder):
             for obj in page.get("Contents", []):
-                out.append((obj["Key"][len(self.prefix):], obj["LastModified"].timestamp()))
+                key = obj["Key"][len(self.prefix):]
+                if key and not key.endswith("/"):
+                    out.append((key, obj["LastModified"].timestamp()))
         return out
 
     read_text = Storage.read_text
