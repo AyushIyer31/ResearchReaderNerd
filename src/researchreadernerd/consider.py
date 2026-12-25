@@ -587,10 +587,25 @@ def consider_benchmarks(
         first = min(source_years) if source_years else (min(using) if len(using) >= 2 else None)
         candidates.append({"name": display[k].most_common(1)[0][0], "found_by": found_by,
                            "evidence": evidence, "links": links, "strength": strength(k), "first_seen": first})
+    # A catalog hit for a benchmark the literature already surfaced (or another catalog
+    # already listed) is more evidence for that candidate, not a second candidate the
+    # ranker could pick alongside the first.
+    by_key = {_key(c["name"]): c for c in candidates}
     for hit in hits:
-        candidates.append({"name": hit.name, "found_by": [hit.catalog],
-                           "evidence": [f"Found in {hit.catalog} by keyword search" + (f": {hit.description}" if hit.description else "")],
-                           "links": [Link(title=f"{hit.name} ({hit.catalog})", url=hit.url)], "strength": 0})
+        evidence = f"Found in {hit.catalog} by keyword search" + (f": {hit.description}" if hit.description else "")
+        link = Link(title=f"{hit.name} ({hit.catalog})", url=hit.url)
+        existing = by_key.get(_key(hit.name))
+        if existing is None:
+            existing = {"name": hit.name, "found_by": [hit.catalog], "evidence": [evidence],
+                        "links": [link], "strength": 0}
+            candidates.append(existing)
+            by_key[_key(hit.name)] = existing
+        else:
+            if hit.catalog not in existing["found_by"]:
+                existing["found_by"].append(hit.catalog)
+            existing["evidence"].append(evidence)
+            if all(l.url != link.url for l in existing["links"]):
+                existing["links"].append(link)
 
     names = [c["name"] for c in candidates]
     if too_new:
