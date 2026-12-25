@@ -472,3 +472,21 @@ def test_budget_stops_between_extraction_waves(fake_api, monkeypatch):
     assert [x["step"] for x in spend.calls].count("extract") == 4
     assert any("budget" in n and "1 of 5 batches were not read" in n for n in c.notes)
     assert c.stats["papers_read"] == 8  # 2 named papers per batch x 4 batches
+
+
+def test_catalog_hit_for_a_literature_candidate_is_merged_not_duplicated(fake_api, monkeypatch):
+    from researchreadernerd.catalogs import CatalogHit
+
+    monkeypatch.setattr(consider, "search_all", lambda queries, per_query=4: (
+        [CatalogHit("UCI Machine Learning Repository", "CIFAR-10", "tiny images",
+                    "https://archive.ics.uci.edu/dataset/691"),
+         CatalogHit("TPC", "TPC-H", "decision support", "https://www.tpc.org/tpch/")], []))
+    _, c, _ = run(fake_api)
+    assert c.candidates.count("CIFAR-10") == 1
+    assert c.stats["candidates"] == 4
+    ranked = fake_api.requests[-1]["messages"][0]["content"][0]["text"]
+    assert ranked.count("CIFAR-10 |") == 1
+    assert "Found in UCI Machine Learning Repository by keyword search: tiny images" in ranked
+    suggestion = next(s for s in c.suggestions if s.name == "CIFAR-10")
+    assert "UCI Machine Learning Repository" in suggestion.found_by
+    assert any(link.url == "https://archive.ics.uci.edu/dataset/691" for link in suggestion.links)
