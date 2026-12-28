@@ -1,4 +1,5 @@
-"""Command-line entry point: rrn <pdf path | arXiv ID | arXiv URL>."""
+"""Command-line entry point: rrn <pdf path | arXiv ID | arXiv URL>,
+or rrn compare <a.json> <b.json> to line up two saved reports."""
 
 from __future__ import annotations
 
@@ -26,7 +27,40 @@ def load_dotenv(path: Path = Path(".env")) -> None:
         os.environ.setdefault(key.strip(), value.strip().strip("'\""))
 
 
+def _compare_main(argv: list[str]) -> int:
+    """`rrn compare a.json b.json [--json]`: no model, no network, no .env."""
+    from .compare import CompareError, compare_analyses, comparison_json, load_analysis, render_comparison
+
+    parser = argparse.ArgumentParser(
+        prog="rrn compare",
+        description="Compare two saved report JSON files like for like: the benchmarks "
+                    "both papers report, with their numbers side by side.",
+    )
+    parser.add_argument("a", type=Path, help="First paper's <paper>.json from an earlier run.")
+    parser.add_argument("b", type=Path, help="Second paper's <paper>.json.")
+    parser.add_argument("--json", action="store_true", help="Print the comparison as JSON.")
+    parser.add_argument("-o", "--out", type=Path, help="Write to this file instead of stdout.")
+    args = parser.parse_args(argv)
+    try:
+        a, b = load_analysis(args.a), load_analysis(args.b)
+    except CompareError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    comparison = compare_analyses(a, b)
+    text = comparison_json(comparison, a, b) if args.json else render_comparison(comparison, a, b)
+    if args.out:
+        args.out.write_text(text + "\n", encoding="utf-8")
+        print(f"Comparison: {args.out}", file=sys.stderr)
+    else:
+        print(text)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv[:1] == ["compare"]:
+        return _compare_main(argv[1:])
     parser = argparse.ArgumentParser(
         prog="rrn",
         description="Report a paper's benchmarks (R2) and benchmarks it might consider (R3).",
