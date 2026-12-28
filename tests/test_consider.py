@@ -472,3 +472,15 @@ def test_budget_stops_between_extraction_waves(fake_api, monkeypatch):
     assert [x["step"] for x in spend.calls].count("extract") == 4
     assert any("budget" in n and "1 of 5 batches were not read" in n for n in c.notes)
     assert c.stats["papers_read"] == 8  # 2 named papers per batch x 4 batches
+
+
+def test_already_used_does_not_match_inside_a_longer_name():
+    # "Age" is inside "ImageNet" and MNIST/GLUE are suffixes of distinct
+    # benchmarks; none of those candidates is already used.
+    assert not consider._already_used("Age", ["ImageNet"])
+    assert not consider._already_used("MNIST", ["Fashion-MNIST"])
+    assert not consider._already_used("GLUE", ["SuperGLUE"])
+    # A variant that extends the used name (or is extended by it) still counts.
+    assert consider._already_used("CIFAR", ["CIFAR-10"])
+    assert consider._already_used("CIFAR-10", ["CIFAR"])
+    assert consider._already_used("ToyBench", ["ToyBench"])
