@@ -49,6 +49,15 @@ Each run writes two files to `reports/` (change it with `-o`):
 
 Options: `--model` (default `qwen2.5:14b` through Ollama; any other pulled Ollama model works, and `claude-haiku-5-5`, `claude-sonnet-5-5` or `claude-opus-5-5` use the Anthropic API), `--effort` (`low` to `max`, default `medium`; Claude only), and `--skip-consider` (R1 and R2 only, without the search for benchmarks to consider).
 
+Two saved reports can be compared like for like, with no model and no network:
+
+```bash
+.venv/bin/rrn compare reports/paper-a.json reports/paper-b.json          # Markdown to stdout
+.venv/bin/rrn compare reports/paper-a.json reports/paper-b.json --json   # structured comparison
+```
+
+Benchmarks both papers report are lined up (names matched ignoring case, spacing and punctuation), each paper's proposed method is paired with the other's, same-method rows are aligned, and a delta (B − A) is shown only where both papers print a plain number. Split or metric differences are flagged, each paper's comparison notes are carried through, and benchmarks only one paper reports are listed separately.
+
 A local model has a fixed context window (`RRN_NUM_CTX`, default 32768 tokens). The paper's text is cut to fit, and the report's caveats say so when that happens. On an Apple M3 Max, reading a paper with Qwen2.5 14B takes a few minutes.
 
 ## How it works
