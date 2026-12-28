@@ -191,8 +191,11 @@ def _key(name: str) -> str:
 
 
 def _already_used(name: str, own: list[str]) -> bool:
+    # Prefix, not substring: a variant extends the used name (CIFAR/CIFAR-10),
+    # but "Age" inside "ImageNet" and MNIST inside "Fashion-MNIST" are
+    # different benchmarks, not ones the paper already used.
     k = _key(name)
-    return any(k and o and (k in o or o in k) for o in (_key(x) for x in own))
+    return any(k and o and (o.startswith(k) or k.startswith(o)) for o in (_key(x) for x in own))
 
 
 def cutoff_year(arxiv_id: str | None, year: int | None) -> int | None:
