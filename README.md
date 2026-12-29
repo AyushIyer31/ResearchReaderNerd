@@ -49,6 +49,16 @@ Each run writes two files to `reports/` (change it with `-o`):
 
 Options: `--model` (default `qwen2.5:14b` through Ollama; any other pulled Ollama model works, and `claude-haiku-5-5`, `claude-sonnet-5-5` or `claude-opus-5-5` use the Anthropic API), `--effort` (`low` to `max`, default `medium`; Claude only), and `--skip-consider` (R1 and R2 only, without the search for benchmarks to consider).
 
+A saved report can be audited for completeness and provenance gaps, with no model and no network:
+
+```bash
+.venv/bin/rrn audit reports/paper.json            # Markdown to stdout
+.venv/bin/rrn audit reports/paper.json --json     # structured findings
+.venv/bin/rrn audit reports/paper.json --strict   # exit 1 on errors, for scripts
+```
+
+Errors are gaps that break the report's promise (no benchmarks, a benchmark with no numbers or none for the proposed method, a blank value, the same benchmark listed twice). Warnings are weaker spots: no split or citation stated, a metric listed but never reported (or reported but not listed), duplicate or conflicting rows, a value that is not a plain number, and rows that do not name their table. The report's own caveats are carried through verbatim.
+
 A local model has a fixed context window (`RRN_NUM_CTX`, default 32768 tokens). The paper's text is cut to fit, and the report's caveats say so when that happens. On an Apple M3 Max, reading a paper with Qwen2.5 14B takes a few minutes.
 
 ## How it works
