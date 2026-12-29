@@ -1,4 +1,5 @@
-"""Command-line entry point: rrn <pdf path | arXiv ID | arXiv URL>."""
+"""Command-line entry point: rrn <pdf path | arXiv ID | arXiv URL>,
+or rrn audit <report.json> to check a saved report for gaps."""
 
 from __future__ import annotations
 
@@ -26,7 +27,41 @@ def load_dotenv(path: Path = Path(".env")) -> None:
         os.environ.setdefault(key.strip(), value.strip().strip("'\""))
 
 
+def _audit_main(argv: list[str]) -> int:
+    """`rrn audit report.json [--json] [--strict]`: no model, no network, no .env."""
+    from .audit import AuditError, audit_analysis, audit_json, load_analysis, render_audit
+
+    parser = argparse.ArgumentParser(
+        prog="rrn audit",
+        description="Check a saved report JSON for completeness and provenance gaps: "
+                    "benchmarks with no numbers, missing splits or citations, blank "
+                    "values, and rows that do not name their table.",
+    )
+    parser.add_argument("report", type=Path, help="A <paper>.json from an earlier run.")
+    parser.add_argument("--json", action="store_true", help="Print the audit as JSON.")
+    parser.add_argument("--strict", action="store_true",
+                        help="Exit 1 when the audit finds errors (for scripts).")
+    parser.add_argument("-o", "--out", type=Path, help="Write to this file instead of stdout.")
+    args = parser.parse_args(argv)
+    try:
+        report = audit_analysis(load_analysis(args.report))
+    except AuditError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    text = audit_json(report) if args.json else render_audit(report)
+    if args.out:
+        args.out.write_text(text + "\n", encoding="utf-8")
+        print(f"Audit: {args.out}", file=sys.stderr)
+    else:
+        print(text)
+    return 1 if args.strict and report.errors else 0
+
+
 def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv[:1] == ["audit"]:
+        return _audit_main(argv[1:])
     parser = argparse.ArgumentParser(
         prog="rrn",
         description="Report a paper's benchmarks (R2) and benchmarks it might consider (R3).",
